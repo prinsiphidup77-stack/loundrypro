@@ -1,0 +1,547 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  LayoutDashboard, 
+  PlusCircle, 
+  Receipt, 
+  Settings, 
+  Search, 
+  Package, 
+  User, 
+  Clock, 
+  CheckCircle2, 
+  Trash2, 
+  Printer, 
+  Plus, 
+  Calendar,
+  FileText,
+  Wallet,
+  ArrowRight,
+  X,
+  Smartphone,
+  TrendingUp,
+  MessageCircle,
+  Menu,
+  Download // Ikon untuk Instal
+} from 'lucide-react';
+
+const DEFAULT_SERVICES = [
+  { id: 1, name: 'Cuci Kering', price: 6000, unit: 'Kg' },
+  { id: 2, name: 'Cuci Setrika', price: 8000, unit: 'Kg' },
+  { id: 3, name: 'Setrika Saja', price: 5000, unit: 'Kg' },
+  { id: 4, name: 'Bedcover Besar', price: 35000, unit: 'Pcs' },
+];
+
+const App = () => {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState(null); // State untuk PWA Install
+  
+  const [services, setServices] = useState(() => {
+    try {
+      const saved = localStorage.getItem('laundry_services');
+      return saved ? JSON.parse(saved) : DEFAULT_SERVICES;
+    } catch (e) { return DEFAULT_SERVICES; }
+  });
+
+  const [transactions, setTransactions] = useState(() => {
+    try {
+      const saved = localStorage.getItem('laundry_transactions');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) { return []; }
+  });
+
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedTrx, setSelectedTrx] = useState(null); 
+  const [showServiceModal, setShowServiceModal] = useState(false);
+  const [editingService, setEditingService] = useState(null);
+
+  const [newOrder, setNewOrder] = useState({
+    customer: '', phone: '', serviceId: services[0]?.id || '',
+    weight: 1, notes: '',
+    dueDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+  });
+
+  // --- Logic PWA Install ---
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+
+    // Menambahkan meta tags untuk mobile "standalone"
+    const meta = document.createElement('meta');
+    meta.name = "apple-mobile-web-app-capable";
+    meta.content = "yes";
+    document.getElementsByTagName('head')[0].appendChild(meta);
+
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null);
+    }
+  };
+
+  useEffect(() => {
+    localStorage.setItem('laundry_services', JSON.stringify(services));
+  }, [services]);
+
+  useEffect(() => {
+    localStorage.setItem('laundry_transactions', JSON.stringify(transactions));
+  }, [transactions]);
+
+  const formatIDR = (amount) => {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(amount);
+  };
+
+  const getStatusColor = (status) => {
+    switch(status) {
+      case 'Selesai': return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+      case 'Diambil': return 'bg-blue-100 text-blue-700 border-blue-200';
+      default: return 'bg-amber-100 text-amber-700 border-amber-200';
+    }
+  };
+
+  const sendWhatsApp = (trx) => {
+    if (!trx.phone) {
+      alert("Nomor WhatsApp pelanggan belum diisi!");
+      return;
+    }
+    let formattedPhone = trx.phone.replace(/\D/g, '');
+    if (formattedPhone.startsWith('0')) formattedPhone = '62' + formattedPhone.slice(1);
+
+    const message = `*STRUK LAUNDRY PRO*%0A` +
+      `--------------------------%0A` +
+      `*No Transaksi:* ${trx.id}%0A` +
+      `*Pelanggan:* ${trx.customer}%0A%0A` +
+      `*Total:* *${formatIDR(trx.total)}*%0A` +
+      `*Status:* ${trx.payment}%0A` +
+      `--------------------------%0A` +
+      `Terima kasih!`;
+
+    window.open(`https://wa.me/${formattedPhone}?text=${message}`, '_blank');
+  };
+
+  const stats = useMemo(() => {
+    const today = new Date().toLocaleDateString('id-ID');
+    const totalRevenue = transactions.reduce((acc, curr) => acc + (curr.payment === 'Lunas' ? curr.total : 0), 0);
+    const pendingOrders = transactions.filter(t => t.status === 'Proses').length;
+    const todayOrders = transactions.filter(t => t.date.includes(today)).length;
+    return { totalRevenue, pendingOrders, todayOrders };
+  }, [transactions]);
+
+  const handleAddOrder = (e) => {
+    e.preventDefault();
+    const service = services.find(s => s.id === parseInt(newOrder.serviceId)) || services[0];
+    const trx = {
+      ...newOrder,
+      id: `TRX-${Date.now().toString().slice(-6)}`,
+      total: service.price * parseFloat(newOrder.weight),
+      status: 'Proses', payment: 'Belum Lunas',
+      date: new Date().toLocaleString('id-ID'),
+      serviceName: service.name, servicePrice: service.price, unit: service.unit
+    };
+    setTransactions([trx, ...transactions]);
+    setNewOrder({
+      customer: '', phone: '', serviceId: services[0]?.id, weight: 1, notes: '',
+      dueDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    });
+    setActiveTab('transactions');
+    if (window.innerWidth < 1024) setIsSidebarOpen(false);
+  };
+
+  const updateTrxStatus = (id, field, value) => {
+    setTransactions(prev => prev.map(t => t.id === id ? { ...t, [field]: value } : t));
+  };
+
+  const deleteTrx = (id) => {
+    if(window.confirm('Hapus transaksi ini?')) {
+      setTransactions(prev => prev.filter(t => t.id !== id));
+    }
+  };
+
+  const handleSaveService = (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.target);
+    const serviceData = {
+      id: editingService ? editingService.id : Date.now(),
+      name: formData.get('name'),
+      price: parseInt(formData.get('price')),
+      unit: formData.get('unit'),
+    };
+    if (editingService) {
+      setServices(prev => prev.map(s => s.id === editingService.id ? serviceData : s));
+    } else {
+      setServices(prev => [...prev, serviceData]);
+    }
+    setShowServiceModal(false);
+    setEditingService(null);
+  };
+
+  const filteredTransactions = transactions.filter(t => 
+    t.customer.toLowerCase().includes(searchTerm.toLowerCase()) || 
+    t.id.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  return (
+    <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden relative">
+      
+      {/* Sidebar Overlay */}
+      {isSidebarOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 lg:hidden" onClick={() => setIsSidebarOpen(false)}/>
+      )}
+
+      {/* Sidebar */}
+      <aside className={`fixed inset-y-0 left-0 z-50 w-72 bg-slate-900 text-white flex flex-col shrink-0 transition-transform duration-300 lg:static lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="p-8 flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-indigo-500 rounded-lg shadow-lg">
+              <Package size={24} className="text-white" />
+            </div>
+            <h1 className="text-xl font-black tracking-tight uppercase">Laundry<span className="text-indigo-400">Pro</span></h1>
+          </div>
+          <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden p-2 hover:bg-slate-800 rounded-full">
+            <X size={20} />
+          </button>
+        </div>
+        
+        <nav className="flex-1 px-4 space-y-1">
+          <NavItem active={activeTab === 'dashboard'} onClick={() => {setActiveTab('dashboard'); setIsSidebarOpen(false)}} icon={<LayoutDashboard size={20}/>} label="Dashboard" />
+          <NavItem active={activeTab === 'new-order'} onClick={() => {setActiveTab('new-order'); setIsSidebarOpen(false)}} icon={<PlusCircle size={20}/>} label="Pesanan Baru" />
+          <NavItem active={activeTab === 'transactions'} onClick={() => {setActiveTab('transactions'); setIsSidebarOpen(false)}} icon={<Receipt size={20}/>} label="Riwayat" />
+          <NavItem active={activeTab === 'services'} onClick={() => {setActiveTab('services'); setIsSidebarOpen(false)}} icon={<Settings size={20}/>} label="Layanan" />
+          
+          {/* Tombol Instal App (Hanya muncul jika bisa diinstal) */}
+          {deferredPrompt && (
+            <button 
+              onClick={handleInstallClick}
+              className="w-full flex items-center gap-3 px-6 py-4 rounded-2xl bg-emerald-600 text-white mt-4 font-bold animate-pulse shadow-lg"
+            >
+              <Download size={20}/> <span>Instal Aplikasi</span>
+            </button>
+          )}
+        </nav>
+
+        <div className="p-6">
+          <div className="bg-slate-800 rounded-2xl p-4 border border-slate-700">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-indigo-500 flex items-center justify-center font-bold">AD</div>
+              <div className="overflow-hidden">
+                <p className="font-bold text-sm truncate">Admin Kasir</p>
+                <p className="text-slate-400 text-[10px] uppercase">v1.4 Mobile</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto relative bg-slate-50 w-full">
+        <header className="sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-slate-200 px-4 md:px-8 py-4 flex justify-between items-center">
+          <div className="flex items-center gap-4">
+            <button onClick={() => setIsSidebarOpen(true)} className="p-2 hover:bg-slate-100 rounded-lg lg:hidden">
+              <Menu size={24} />
+            </button>
+            <h2 className="text-lg md:text-xl font-bold text-slate-800 capitalize">{activeTab.replace('-', ' ')}</h2>
+          </div>
+          <div className="text-right">
+             <p className="text-[10px] md:text-xs font-bold text-slate-400 uppercase tracking-tighter">Hari Ini</p>
+             <p className="text-xs md:text-sm font-semibold text-slate-700">{new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</p>
+          </div>
+        </header>
+
+        <div className="p-4 md:p-8 max-w-7xl mx-auto">
+          {activeTab === 'dashboard' && (
+            <div className="animate-in fade-in duration-500 space-y-6 md:space-y-8">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+                <StatCard label="Pendapatan (Lunas)" value={formatIDR(stats.totalRevenue)} icon={<Wallet className="text-emerald-500" size={20}/>} bgColor="bg-emerald-50" />
+                <StatCard label="Dalam Proses" value={stats.pendingOrders} icon={<Clock className="text-amber-500" size={20}/>} bgColor="bg-amber-50" />
+                <StatCard label="Order Hari Ini" value={stats.todayOrders} icon={<Calendar className="text-indigo-500" size={20}/>} bgColor="bg-indigo-50" />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 md:gap-8">
+                <div className="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="p-5 border-b border-slate-100 flex justify-between items-center">
+                    <h3 className="font-bold text-slate-800 text-sm md:text-base">Aktivitas Terakhir</h3>
+                    <button onClick={() => setActiveTab('transactions')} className="text-indigo-600 text-[10px] md:text-xs font-bold uppercase">Lihat Semua</button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left min-w-[500px]">
+                      <thead className="bg-slate-50/50 text-slate-400 text-[10px] uppercase font-black">
+                        <tr>
+                          <th className="px-6 py-4">Pelanggan</th>
+                          <th className="px-6 py-4">Layanan</th>
+                          <th className="px-6 py-4 text-right">Total</th>
+                          <th className="px-6 py-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {transactions.slice(0, 5).map(trx => (
+                          <tr key={trx.id} className="hover:bg-slate-50 transition-colors">
+                            <td className="px-6 py-4">
+                              <p className="font-bold text-slate-700 text-xs md:text-sm">{trx.customer}</p>
+                              <p className="text-[10px] text-slate-400">{trx.id}</p>
+                            </td>
+                            <td className="px-6 py-4 text-xs">
+                              {trx.serviceName} ({trx.weight} {trx.unit})
+                            </td>
+                            <td className="px-6 py-4 text-right font-bold text-slate-800 text-xs md:text-sm">{formatIDR(trx.total)}</td>
+                            <td className="px-6 py-4">
+                              <span className={`px-2 py-1 rounded-full text-[10px] font-black border ${getStatusColor(trx.status)} uppercase`}>
+                                {trx.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="bg-gradient-to-br from-indigo-600 to-purple-700 rounded-3xl p-6 md:p-8 text-white shadow-xl shadow-indigo-100 flex flex-col justify-between h-auto min-h-[180px]">
+                  <div>
+                    <h3 className="text-lg md:text-xl font-black mb-1 leading-tight">Buat Pesanan Baru?</h3>
+                    <p className="text-indigo-100 text-xs opacity-80">Catat transaksi pelanggan dengan cepat.</p>
+                  </div>
+                  <button onClick={() => setActiveTab('new-order')} className="mt-4 md:mt-8 bg-white text-indigo-600 font-black py-3 rounded-2xl flex items-center justify-center gap-2 hover:bg-indigo-50 transition-all active:scale-95 text-sm">
+                    Mulai <ArrowRight size={16}/>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'new-order' && (
+            <div className="animate-in slide-in-from-bottom-4 duration-500 max-w-4xl mx-auto pb-10">
+              <div className="bg-white rounded-2xl md:rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+                <form onSubmit={handleAddOrder} className="p-5 md:p-8 space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-4">
+                      <InputGroup label="Nama Pelanggan" icon={<User size={16}/>}>
+                        <input required type="text" value={newOrder.customer} onChange={e => setNewOrder({...newOrder, customer: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm md:text-base" />
+                      </InputGroup>
+                      <InputGroup label="Nomor WA" icon={<Smartphone size={16}/>}>
+                        <input type="tel" placeholder="08..." value={newOrder.phone} onChange={e => setNewOrder({...newOrder, phone: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm md:text-base" />
+                      </InputGroup>
+                      <InputGroup label="Catatan" icon={<FileText size={16}/>}>
+                        <textarea value={newOrder.notes} onChange={e => setNewOrder({...newOrder, notes: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm h-20 md:h-24" />
+                      </InputGroup>
+                    </div>
+                    <div className="space-y-4">
+                      <InputGroup label="Layanan" icon={<Package size={16}/>}>
+                        <select value={newOrder.serviceId} onChange={e => setNewOrder({...newOrder, serviceId: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none appearance-none text-sm md:text-base">
+                          {services.map(s => <option key={s.id} value={s.id}>{s.name} ({formatIDR(s.price)})</option>)}
+                        </select>
+                      </InputGroup>
+                      <div className="grid grid-cols-2 gap-4">
+                        <InputGroup label="Berat/Jml" icon={<TrendingUp size={16}/>}>
+                          <input type="number" step="0.1" value={newOrder.weight} onChange={e => setNewOrder({...newOrder, weight: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm md:text-base" />
+                        </InputGroup>
+                        <InputGroup label="Deadline" icon={<Calendar size={16}/>}>
+                          <input type="date" value={newOrder.dueDate} onChange={e => setNewOrder({...newOrder, dueDate: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-xs md:text-sm" />
+                        </InputGroup>
+                      </div>
+                      <div className="mt-4 p-5 bg-indigo-600 rounded-2xl md:rounded-3xl text-white shadow-lg">
+                        <p className="text-[10px] uppercase font-black opacity-80">Total Bayar</p>
+                        <h4 className="text-xl md:text-3xl font-black">{formatIDR((services.find(s => s.id == newOrder.serviceId)?.price || services[0]?.price || 0) * newOrder.weight)}</h4>
+                        <button type="submit" className="w-full mt-4 md:mt-6 bg-white text-indigo-600 font-black py-3 md:py-4 rounded-xl md:rounded-2xl hover:bg-indigo-50 active:scale-95 transition-all text-sm shadow-md">Simpan Order</button>
+                      </div>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'transactions' && (
+            <div className="space-y-4 pb-10">
+              <div className="relative w-full">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                <input type="text" placeholder="Cari nama atau kode..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-12 pr-4 py-3 bg-white border border-slate-200 rounded-2xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm" />
+              </div>
+
+              <div className="bg-white rounded-2xl md:rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left min-w-[700px]">
+                    <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase font-black tracking-widest">
+                      <tr>
+                        <th className="px-6 py-5">Order</th>
+                        <th className="px-6 py-5">Layanan</th>
+                        <th className="px-6 py-5 text-right">Total</th>
+                        <th className="px-6 py-5">Status</th>
+                        <th className="px-6 py-5">Bayar</th>
+                        <th className="px-6 py-5 text-center">WA</th>
+                        <th className="px-6 py-5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs md:text-sm">
+                      {filteredTransactions.map(trx => (
+                        <tr key={trx.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="px-6 py-4">
+                            <p className="font-black text-slate-900">{trx.customer}</p>
+                            <p className="text-[10px] text-slate-400">{trx.id}</p>
+                          </td>
+                          <td className="px-6 py-4">
+                            <p className="font-medium text-slate-600">{trx.serviceName}</p>
+                            <p className="text-[10px] text-slate-400">{trx.weight} {trx.unit}</p>
+                          </td>
+                          <td className="px-6 py-4 text-right font-black text-slate-900">{formatIDR(trx.total)}</td>
+                          <td className="px-6 py-4">
+                            <select value={trx.status} onChange={e => updateTrxStatus(trx.id, 'status', e.target.value)} className={`text-[10px] font-black uppercase px-2 py-1.5 rounded-lg border focus:outline-none ${getStatusColor(trx.status)}`}>
+                              <option value="Proses">Proses</option>
+                              <option value="Selesai">Selesai</option>
+                              <option value="Diambil">Diambil</option>
+                            </select>
+                          </td>
+                          <td className="px-6 py-4">
+                            <button onClick={() => updateTrxStatus(trx.id, 'payment', trx.payment === 'Lunas' ? 'Belum Lunas' : 'Lunas')} className={`px-2 py-1.5 rounded-lg text-[10px] font-black uppercase border transition-all ${trx.payment === 'Lunas' ? 'bg-indigo-100 text-indigo-700 border-indigo-200' : 'bg-rose-100 text-rose-700 border-rose-200'}`}>
+                              {trx.payment}
+                            </button>
+                          </td>
+                          <td className="px-6 py-4 text-center">
+                            <button onClick={() => sendWhatsApp(trx)} className="p-2 bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white rounded-lg"><MessageCircle size={16}/></button>
+                          </td>
+                          <td className="px-6 py-4">
+                            <div className="flex items-center justify-center gap-2">
+                              <button onClick={() => setSelectedTrx(trx)} className="p-2 text-slate-400 hover:text-indigo-600"><Printer size={16}/></button>
+                              <button onClick={() => deleteTrx(trx.id)} className="p-2 text-slate-400 hover:text-rose-600"><Trash2 size={16}/></button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'services' && (
+            <div className="animate-in fade-in duration-500 space-y-6 pb-10">
+              <div className="flex justify-between items-center bg-white p-5 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-200">
+                <h3 className="font-black text-slate-800 text-sm md:text-base">Daftar Layanan</h3>
+                <button onClick={() => { setEditingService(null); setShowServiceModal(true); }} className="bg-indigo-600 text-white font-bold px-4 md:px-6 py-2 md:py-3 rounded-xl md:rounded-2xl flex items-center gap-2 shadow-lg text-sm"><Plus size={16}/> Tambah</button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+                {services.map(s => (
+                  <div key={s.id} className="bg-white p-5 md:p-6 rounded-2xl md:rounded-3xl border border-slate-200 hover:border-indigo-300 transition-all shadow-sm">
+                    <div className="flex justify-between items-start mb-4">
+                      <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl"><Package size={20}/></div>
+                      <div className="flex gap-2">
+                         <button onClick={() => { setEditingService(s); setShowServiceModal(true); }} className="p-1 text-slate-400 hover:text-indigo-600"><Settings size={16}/></button>
+                         <button onClick={() => setServices(prev => prev.filter(serv => serv.id !== s.id))} className="p-1 text-slate-400 hover:text-rose-600"><Trash2 size={16}/></button>
+                      </div>
+                    </div>
+                    <h4 className="font-black text-slate-800 text-sm md:text-base">{s.name}</h4>
+                    <p className="text-xl font-black text-indigo-600 mt-1">{formatIDR(s.price)}<span className="text-[10px] text-slate-400 font-bold uppercase ml-1">/ {s.unit}</span></p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Modal-modal (Struk & Service) tetap sama dengan penambahan z-index untuk mobile */}
+        {selectedTrx && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
+            <div className="bg-white w-full max-w-sm rounded-[2rem] shadow-2xl overflow-hidden animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
+              <div className="p-6 md:p-8 text-center border-b border-dashed border-slate-200 relative">
+                <button onClick={() => setSelectedTrx(null)} className="absolute top-4 right-4 p-2 text-slate-300 hover:text-slate-500 rounded-full transition-colors"><X size={20}/></button>
+                <div className="inline-block p-3 bg-indigo-600 rounded-2xl text-white mb-4"><Package size={28}/></div>
+                <h4 className="text-lg font-black text-slate-800 uppercase tracking-tighter">LaundryPro Receipt</h4>
+              </div>
+              <div className="p-6 md:p-8 space-y-4">
+                <div className="flex justify-between text-[10px] font-black text-slate-400 uppercase">
+                  <span>No: {selectedTrx.id}</span>
+                  <span>{selectedTrx.date.split(',')[0]}</span>
+                </div>
+                <div className="space-y-4 text-sm">
+                  <div className="flex justify-between items-start gap-4">
+                    <div className="flex-1 text-left">
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Pelanggan</p>
+                      <p className="font-black text-slate-800 text-xs md:text-sm">{selectedTrx.customer}</p>
+                    </div>
+                  </div>
+                  <div className="py-4 border-y border-dashed border-slate-100">
+                    <div className="flex justify-between font-bold mb-1 text-xs md:text-sm">
+                      <span>{selectedTrx.serviceName}</span>
+                      <span>{formatIDR(selectedTrx.total)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <button onClick={() => window.print()} className="bg-slate-100 text-slate-700 font-black py-3 rounded-xl hover:bg-slate-200 text-xs flex items-center justify-center gap-2">
+                    <Printer size={16}/> Print
+                  </button>
+                  <button onClick={() => sendWhatsApp(selectedTrx)} className="bg-emerald-600 text-white font-black py-3 rounded-xl hover:bg-emerald-700 text-xs flex items-center justify-center gap-2 shadow-lg">
+                    <MessageCircle size={16}/> WA
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showServiceModal && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+            <div className="bg-white w-full max-w-md rounded-[2rem] shadow-2xl overflow-hidden">
+              <div className="p-6 md:p-8 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+                <h4 className="text-lg md:text-xl font-black text-slate-800">Detail Layanan</h4>
+                <button onClick={() => setShowServiceModal(false)} className="text-slate-400 hover:text-slate-600"><X size={24}/></button>
+              </div>
+              <form onSubmit={handleSaveService} className="p-6 md:p-8 space-y-6">
+                <InputGroup label="Nama Layanan" icon={<Package size={16}/>}>
+                  <input required name="name" defaultValue={editingService?.name} type="text" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm" />
+                </InputGroup>
+                <div className="grid grid-cols-2 gap-4">
+                  <InputGroup label="Harga" icon={<Wallet size={16}/>}>
+                    <input required name="price" defaultValue={editingService?.price} type="number" className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm" />
+                  </InputGroup>
+                  <InputGroup label="Satuan" icon={<Settings size={16}/>}>
+                    <select name="unit" defaultValue={editingService?.unit || 'Kg'} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none appearance-none text-sm">
+                      <option value="Kg">Kg</option>
+                      <option value="Pcs">Pcs</option>
+                    </select>
+                  </InputGroup>
+                </div>
+                <button type="submit" className="w-full bg-indigo-600 text-white font-black py-3 md:py-4 rounded-xl shadow-lg">Simpan</button>
+              </form>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};
+
+const NavItem = ({ active, onClick, icon, label }) => (
+  <button onClick={onClick} className={`w-full flex items-center gap-3 px-6 py-4 rounded-2xl transition-all duration-200 ${active ? 'bg-indigo-600 text-white shadow-lg font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'}`}>
+    <div className={`${active ? 'text-white' : 'text-slate-500'}`}>{icon}</div>
+    <span className="text-xs md:text-sm">{label}</span>
+  </button>
+);
+
+const StatCard = ({ label, value, icon, bgColor }) => (
+  <div className="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl border border-slate-200 flex items-center gap-4 hover:shadow-md transition-all group">
+    <div className={`p-4 rounded-xl ${bgColor} group-hover:scale-105 transition-transform flex items-center justify-center`}>{icon}</div>
+    <div>
+      <p className="text-[9px] md:text-[10px] text-slate-400 font-black uppercase tracking-widest leading-none mb-1">{label}</p>
+      <p className="text-base md:text-xl font-black text-slate-800 leading-tight">{value}</p>
+    </div>
+  </div>
+);
+
+const InputGroup = ({ label, icon, children }) => (
+  <div className="space-y-1 md:space-y-2">
+    <label className="text-[9px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-2">{icon} {label}</label>
+    {children}
+  </div>
+);
+
+export default App;
